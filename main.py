@@ -4,7 +4,7 @@ import string
 import time
 import threading
 import tkinter as tk
-from tkinter import ttk, simpledialog, messagebox
+from tkinter import ttk, simpledialog, messagebox, filedialog  # <-- Добавлен filedialog
 import pygame
 
 # ---------- Пути ----------
@@ -22,7 +22,6 @@ def get_bundled_dir() -> str:
 
 BASE_DIR = get_base_dir()
 DOWNLOAD_DIR = os.path.join(BASE_DIR, "Downloads")
-# Добавили .webm на случай, если yt-dlp скачает аудио без конвертации в mp3 (без ffmpeg)
 AUDIO_EXT = (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".wma", ".opus", ".webm")
 
 # Папки, которые не сканируем (для скорости)
@@ -66,8 +65,8 @@ class App:
     def __init__(self, root: tk.Tk):
         self.root = root
         root.title("Звуки spectrum и раздражение головы")
-        root.geometry("680x560")
-        root.minsize(520, 420)
+        root.geometry("720x560")  # Чуть шире, чтобы влезли новые кнопки
+        root.minsize(600, 420)
 
         self.volume = 0.7
         self.current_path = None
@@ -75,6 +74,8 @@ class App:
         self.is_playing = False
         self.is_paused = False
         self.dragging = False
+        
+        self.custom_scan_dir = None  # Папка, выбранная пользователем вручную
 
         self._offset = 0.0
         self._start = time.time()
@@ -105,13 +106,11 @@ class App:
             side="left", fill="x", expand=True, padx=4
         )
 
+        # Кнопки в верхней панели
         ttk.Button(top, text="↓", width=3, command=self.on_download).pack(side="left")
-        ttk.Button(top, text="Папка", width=7, command=self.open_downloads).pack(
-            side="left", padx=(4, 0)
-        )
-        ttk.Button(top, text="Обн", width=5, command=self.refresh).pack(
-            side="left", padx=(4, 0)
-        )
+        ttk.Button(top, text="📁 Папка", width=9, command=self.select_folder).pack(side="left", padx=(4, 0))
+        ttk.Button(top, text="Сброс", width=7, command=self.clear_custom_folder).pack(side="left", padx=(4, 0))
+        ttk.Button(top, text="Обн", width=5, command=self.refresh).pack(side="left", padx=(4, 0))
 
         # --- отдельный ряд: выбор myinstants.mp3 ---
         row2 = ttk.Frame(self.root, padding=(6, 0, 6, 6))
@@ -161,20 +160,41 @@ class App:
         ttk.Label(self.root, textvariable=self.status, anchor="w",
                   relief="sunken", padding=3).pack(fill="x", side="bottom")
 
+    # ---------------- Выбор папки ----------------
+    def select_folder(self):
+        folder = filedialog.askdirectory(title="Выберите папку с музыкой")
+        if folder:
+            self.custom_scan_dir = folder
+            self.refresh()
+            self.set_status(f"Добавлена папка: {folder}")
+
+    def clear_custom_folder(self):
+        if self.custom_scan_dir:
+            self.custom_scan_dir = None
+            self.refresh()
+            self.set_status("Поиск сброшен к стандартной папке")
+
     # ---------------- Локальные файлы ----------------
     def scan(self) -> list[str]:
         found = set()
         
-        # Ищем рядом с exe
+        # 1. Ищем рядом с exe
         for root_dir, _dirs, files in os.walk(BASE_DIR):
             for f in files:
                 if f.lower().endswith(AUDIO_EXT):
                     found.add(os.path.join(root_dir, f))
                     
-        # Ищем во вшитых файлах
+        # 2. Ищем во вшитых файлах
         bundled = get_bundled_dir()
         if bundled != BASE_DIR:
             for root_dir, _dirs, files in os.walk(bundled):
+                for f in files:
+                    if f.lower().endswith(AUDIO_EXT):
+                        found.add(os.path.join(root_dir, f))
+
+        # 3. Ищем в выбранной пользователем папке
+        if self.custom_scan_dir and os.path.exists(self.custom_scan_dir):
+            for root_dir, _dirs, files in os.walk(self.custom_scan_dir):
                 for f in files:
                     if f.lower().endswith(AUDIO_EXT):
                         found.add(os.path.join(root_dir, f))
@@ -367,7 +387,6 @@ class App:
             "progress_hooks": [self._dl_hook],
         }
 
-        # Пытаемся скачать сразу в mp3 (сработает, если ffmpeg есть в системе)
         opts = dict(base_opts)
         opts["postprocessors"] = [{
             "key": "FFmpegExtractAudio",
@@ -379,7 +398,6 @@ class App:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
         except Exception:
-            # Если ffmpeg нет, скачиваем оригинальный аудиофайл (например, .webm)
             try:
                 with yt_dlp.YoutubeDL(base_opts) as ydl:
                     ydl.download([url])
