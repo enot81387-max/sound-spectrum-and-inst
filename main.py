@@ -14,11 +14,18 @@ def get_base_dir() -> str:
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
 
+def get_bundled_dir() -> str:
+    """Папка, куда PyInstaller распаковывает вшитые файлы (--add-data)."""
+    if hasattr(sys, "_MEIPASS"):
+        return sys._MEIPASS
+    return get_base_dir()
+
 BASE_DIR = get_base_dir()
 DOWNLOAD_DIR = os.path.join(BASE_DIR, "Downloads")
-AUDIO_EXT = (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".wma", ".opus")
+# Добавили .webm на случай, если yt-dlp скачает аудио без конвертации в mp3 (без ffmpeg)
+AUDIO_EXT = (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".wma", ".opus", ".webm")
 
-# Папки, которые не сканируем (для скорости и чтобы не лезть в системные)
+# Папки, которые не сканируем (для скорости)
 SKIP_DIRS = {
     "windows", "$recycle.bin", "system volume information",
     "node_modules", ".git", "__pycache__", "winsxs", "temp",
@@ -58,7 +65,7 @@ def fmt_time(t: float) -> str:
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
-        root.title("Проигрыватель звуков")
+        root.title("Звуки spectrum и раздражение головы")
         root.geometry("680x560")
         root.minsize(520, 420)
 
@@ -82,7 +89,7 @@ class App:
 
         self._build_ui()
         self.refresh()
-        self.scan_myinstants()   # авто-поиск myinstants.mp3 по компьютеру
+        self.scan_myinstants()   # авто-поиск myinstants.mp3
         self._tick()
 
     # ---------------- UI ----------------
@@ -156,18 +163,28 @@ class App:
 
     # ---------------- Локальные файлы ----------------
     def scan(self) -> list[str]:
-        found = []
+        found = set()
+        
+        # Ищем рядом с exe
         for root_dir, _dirs, files in os.walk(BASE_DIR):
             for f in files:
                 if f.lower().endswith(AUDIO_EXT):
-                    found.append(os.path.join(root_dir, f))
-        found.sort(key=lambda p: os.path.basename(p).lower())
-        return found
+                    found.add(os.path.join(root_dir, f))
+                    
+        # Ищем во вшитых файлах
+        bundled = get_bundled_dir()
+        if bundled != BASE_DIR:
+            for root_dir, _dirs, files in os.walk(bundled):
+                for f in files:
+                    if f.lower().endswith(AUDIO_EXT):
+                        found.add(os.path.join(root_dir, f))
+                        
+        return sorted(list(found), key=lambda p: os.path.basename(p).lower())
 
     def refresh(self):
         self._all_files = self.scan()
         self.apply_filter()
-        self.set_status(f"Найдено файлов рядом: {len(self._all_files)}")
+        self.set_status(f"Найдено файлов: {len(self._all_files)}")
 
     def apply_filter(self):
         q = self.search_var.get().strip().lower()
@@ -323,7 +340,7 @@ class App:
     def on_download(self):
         url = simpledialog.askstring(
             "Загрузить по ссылке",
-            "Вставьте ссылку (YouTube / SoundCloud / прямая ссылка на mp3):",
+            "Вставьте ссылку (YouTube / SoundCloud / прямая ссылка):\n(Для YouTube может потребоваться ffmpeg)",
             parent=self.root,
         )
         if not url or not url.strip():
@@ -350,6 +367,7 @@ class App:
             "progress_hooks": [self._dl_hook],
         }
 
+        # Пытаемся скачать сразу в mp3 (сработает, если ffmpeg есть в системе)
         opts = dict(base_opts)
         opts["postprocessors"] = [{
             "key": "FFmpegExtractAudio",
@@ -361,6 +379,7 @@ class App:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
         except Exception:
+            # Если ffmpeg нет, скачиваем оригинальный аудиофайл (например, .webm)
             try:
                 with yt_dlp.YoutubeDL(base_opts) as ydl:
                     ydl.download([url])
